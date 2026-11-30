@@ -1,0 +1,3 @@
+pw-längd: 18  b64-längd: 1384
+ks sha256: 2141f8f4e4dd95ad
+keytool error: java.io.IOException: keystore password was incorrect
