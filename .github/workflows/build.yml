@@ -1,0 +1,52 @@
+name: Bygg APK
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Bygg
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Signera med egen nyckel
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" ]]; then
+            echo "::error::Lägg in secrets KEYSTORE_BASE64 och KEYSTORE_PASSWORD"; exit 1
+          fi
+          ks="$RUNNER_TEMP/rob.p12"; trap 'rm -f "$ks"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ks"
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir -p out
+          "$bt/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$bt/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-key-alias rob \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+            --out out/DynamicIsland-Rob.apk "$RUNNER_TEMP/aligned.apk"
+          "$bt/apksigner" verify --print-certs out/DynamicIsland-Rob.apk
+
+      - name: Lägg upp som release "senaste"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete senaste -y --cleanup-tag -R "$GITHUB_REPOSITORY" 2>/dev/null || true
+          gh release create senaste out/DynamicIsland-Rob.apk -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Dynamic Island (egen build)" \
+            --notes "Byggd från ${GITHUB_SHA::7}. Uppdateraren är avstängd."
