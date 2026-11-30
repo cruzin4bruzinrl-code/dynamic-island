@@ -22,7 +22,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Bygg
-        run: ./gradlew --no-daemon assembleRelease
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace assembleRelease 2>&1 | tee "$RUNNER_TEMP/bygg.log"
 
       - name: Signera med egen nyckel
         env:
@@ -41,6 +43,7 @@ jobs:
             --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
             --out out/DynamicIsland-Rob.apk "$RUNNER_TEMP/aligned.apk"
           "$bt/apksigner" verify --print-certs out/DynamicIsland-Rob.apk
+        shell: bash -eo pipefail {0}
 
       - name: Lägg upp som release "senaste"
         env:
@@ -50,3 +53,12 @@ jobs:
           gh release create senaste out/DynamicIsland-Rob.apk -R "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "Dynamic Island (egen build)" \
             --notes "Byggd från ${GITHUB_SHA::7}. Uppdateraren är avstängd."
+
+      - name: Spara logg vid fel
+        if: failure()
+        run: |
+          mkdir -p /tmp/logg && cp "$RUNNER_TEMP"/bygg.log /tmp/logg/ 2>/dev/null || echo "ingen bygglogg" > /tmp/logg/bygg.log
+          tail -n 300 /tmp/logg/bygg.log > /tmp/logg/svans.log
+          cd /tmp/logg && git init -q && git checkout -q -b ci-logg
+          git -c user.name=ci -c user.email=ci@local add . && git -c user.name=ci -c user.email=ci@local commit -qm "logg $GITHUB_RUN_NUMBER"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" ci-logg
