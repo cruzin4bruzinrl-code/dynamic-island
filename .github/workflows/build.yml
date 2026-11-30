@@ -35,7 +35,11 @@ jobs:
             echo "::error::Lägg in secrets KEYSTORE_BASE64 och KEYSTORE_PASSWORD"; exit 1
           fi
           ks="$RUNNER_TEMP/rob.p12"; trap 'rm -f "$ks"' EXIT
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ks"
+          exec > >(tee "$RUNNER_TEMP/signera.log") 2>&1
+          echo "pw-längd: ${#KEYSTORE_PASSWORD}  b64-längd: ${#KEYSTORE_BASE64}"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > "$ks"
+          echo "ks sha256: $(sha256sum "$ks" | cut -c1-16)"
+          keytool -list -keystore "$ks" -storetype PKCS12 -storepass:env KEYSTORE_PASSWORD | tail -3
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           mkdir -p out
           "$bt/zipalign" -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
@@ -49,6 +53,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          exec > >(tee "$RUNNER_TEMP/release.log") 2>&1
           gh release delete senaste -y --cleanup-tag -R "$GITHUB_REPOSITORY" 2>/dev/null || true
           gh release create senaste out/DynamicIsland-Rob.apk -R "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "Dynamic Island (egen build)" \
@@ -59,6 +64,7 @@ jobs:
         run: |
           mkdir -p /tmp/logg && cp "$RUNNER_TEMP"/bygg.log /tmp/logg/ 2>/dev/null || echo "ingen bygglogg" > /tmp/logg/bygg.log
           tail -n 300 /tmp/logg/bygg.log > /tmp/logg/svans.log
+          cp "$RUNNER_TEMP"/signera.log "$RUNNER_TEMP"/release.log /tmp/logg/ 2>/dev/null || true
           cd /tmp/logg && git init -q && git checkout -q -b ci-logg
           git -c user.name=ci -c user.email=ci@local add . && git -c user.name=ci -c user.email=ci@local commit -qm "logg $GITHUB_RUN_NUMBER"
           git push -f "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" ci-logg
